@@ -79,6 +79,7 @@ void Controller::mqttConnected(void)
 
     m_ble->devices()->storeDatabase();
     mqttPublishService();
+    mqttSubscribe(mqttTopic("td/%1/#").arg(serviceTopic()));
 }
 
 void Controller::mqttReceived(const QByteArray &message, const QMqttTopicName &topic)
@@ -127,6 +128,13 @@ void Controller::mqttReceived(const QByteArray &message, const QMqttTopicName &t
             return;
 
         m_propertiesTimer->start(UPDATE_PROPERTIES_DELAY);
+    }
+    else if (subTopic.startsWith(QString("td/%1/").arg(serviceTopic())))
+    {
+        QString deviceName = subTopic.mid(QString("td/%1/").arg(serviceTopic()).length());
+
+        for (auto it = json.begin(); it != json.end(); it++)
+            m_ble->setDeviceProperty(deviceName, it.key(), it.value().toVariant());
     }
 }
 

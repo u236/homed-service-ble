@@ -36,6 +36,8 @@ public:
     void unblockDevice(const QString &address);
 
     void getProperties(const QString &deviceName);
+    void setDeviceProperty(const QString &deviceName, const QString &name, const QVariant &value);
+
 
 private:
 

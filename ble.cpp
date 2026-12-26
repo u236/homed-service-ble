@@ -1,3 +1,4 @@
+#include "devices/mclh09.h"
 #include "ble.h"
 #include "logger.h"
 
@@ -8,6 +9,16 @@ BLE::BLE(QSettings *config, QObject *parent) : QObject(parent), m_timer(new QTim
 
     connect(m_timer, &QTimer::timeout, this, &BLE::timeout);
     connect(m_adapter, &Adapter::dataReceived, this, &BLE::dataReceived);
+    connect(m_adapter, &Adapter::pollFailed, this, [this](const QString &address)
+    {
+        const Device &device = m_devices->value(address);
+
+        if (!device.isNull() && device->type() == "mclh09")
+        {
+            MCLH09 *sensor = static_cast <MCLH09*> (device.data());
+            sensor->setLastPoll(QDateTime::currentSecsSinceEpoch() - sensor->pollInterval() + 30);
+        }
+    });
 
     m_timer->setSingleShot(true);
     m_devices->init();
@@ -15,8 +26,12 @@ BLE::BLE(QSettings *config, QObject *parent) : QObject(parent), m_timer(new QTim
     for (auto it = m_devices->begin(); it != m_devices->end(); it++)
     {
         const Device &device = it.value();
+
         connect(device.data(), &DeviceObject::deviceUpdated, this, &BLE::deviceUpdated);
         connect(device.data(), &DeviceObject::endpointUpdated, this, &BLE::endpointUpdated);
+
+        if (device->type() == "mclh09")
+            device->parseData(QString(), QByteArray());
     }
 }
 
@@ -80,6 +95,24 @@ void BLE::updateDevice(const QString &deviceName, const QString &name, const QSt
     m_devices->storeDatabase(true);
 }
 
+void BLE::setDeviceProperty(const QString &deviceName, const QString &name, const QVariant &value)
+{
+    const Device &device = m_devices->byName(deviceName);
+
+    if (device.isNull() || !device->active() || device->type() != "mclh09")
+        return;
+
+    if (name == "poll")
+    {
+        logInfo << device << "manual poll requested";
+        m_adapter->pollDevice(device->address());
+        return;
+    }
+
+    static_cast <MCLH09*> (device.data())->setProperty(name, value);
+    m_devices->storeProperties();
+}
+
 void BLE::removeDevice(const QString &deviceName, bool blacklist)
 {
     const Device &device = m_devices->byName(deviceName);
@@ -117,6 +150,9 @@ void BLE::getProperties(const QString &deviceName)
     if (device.isNull() || !device->active())
         return;
 
+    if (device->type() == "mclh09")
+        m_adapter->pollDevice(device->address());
+
     emit endpointUpdated(device.data());
 }
 
@@ -134,7 +170,8 @@ void BLE::dataReceived(const QString &address, const QString &uuid, const QByteA
 
     if (it == m_devices->end() && m_devices->permitJoin() && !m_devices->blacklist().contains(address) && (!m_rssi || (rssi && rssi >= m_rssi)))
     {
-        QList <QString> list = {SERVICE_UUID_BTHOME, SERVICE_UUID_MISCALE_V1, SERVICE_UUID_MISCALE_V2};
+
+        QList <QString> list = {SERVICE_UUID_BTHOME, SERVICE_UUID_MISCALE_V1, SERVICE_UUID_MISCALE_V2, SERVICE_UUID_MCLH09};
         Device device;
 
         switch (list.indexOf(uuid))
@@ -142,14 +179,14 @@ void BLE::dataReceived(const QString &address, const QString &uuid, const QByteA
             case 0:
                 device = m_devices->create(address, DeviceList::DeviceType::bthome, QString());
                 break;
-
             case 1:
             case 2:
                 device = m_devices->create(address, DeviceList::DeviceType::miscale, QString());
                 break;
-
-            default:
+            case 3:
+                device = m_devices->create(address, DeviceList::DeviceType::mclh09, QString());
                 break;
+            default: break;
         }
 
         if (!device.isNull())
@@ -167,10 +204,23 @@ void BLE::dataReceived(const QString &address, const QString &uuid, const QByteA
     if (it == m_devices->end() || !it.value()->active())
         return;
 
-    it.value()->updateLastSeen();
+    if (it.value()->type() != "mclh09" || uuid == CHAR_UUID_MCLH09_BATTERY || uuid == CHAR_UUID_MCLH09_DATA)
+        it.value()->updateLastSeen();
 
     if (rssi)
         it.value()->setRssi(rssi);
+
+    if (it.value()->type() == "mclh09" && uuid != CHAR_UUID_MCLH09_BATTERY && uuid != CHAR_UUID_MCLH09_DATA)
+    {
+        MCLH09 *sensor = static_cast <MCLH09*> (it.value().data());
+        qint64 now = QDateTime::currentSecsSinceEpoch();
+
+        if (check || now - sensor->lastPoll() >= sensor->pollInterval())
+        {
+            sensor->setLastPoll(now);
+            m_adapter->pollDevice(address);
+        }
+    }
 
     if (it.value()->parseData(uuid, data))
         m_devices->storeProperties();

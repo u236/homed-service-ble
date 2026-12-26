@@ -1,5 +1,6 @@
 #include "devices/bthome.h"
 #include "devices/miscale.h"
+#include "devices/mclh09.h"
 #include "controller.h"
 #include "device.h"
 #include "expose.h"
@@ -111,6 +112,7 @@ Device DeviceList::create(const QString &address, DeviceType type, const QString
     {
         case DeviceType::bthome: device = Device(new BTHome(address, name, m_exposeOptions)); break;
         case DeviceType::miscale: device = Device(new MiScale(address, name, m_exposeOptions)); break;
+        case DeviceType::mclh09: device = Device(new MCLH09(address, name, m_exposeOptions)); break;
         default: break;
     }
 
